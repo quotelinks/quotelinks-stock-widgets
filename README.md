@@ -1,6 +1,6 @@
 # Quotelinks Stock Widgets
 
-Free, embeddable stock market widgets for any website or blog: a **Stock Card**, a scrolling **Ticker Tape**, a **Market Movers** table and an interactive **Stock Chart** (candlestick or line). They cover US stocks and ETFs, with delayed prices during US market hours.
+Free, embeddable stock market widgets for any website or blog: a **Stock Card**, a scrolling **Ticker Tape**, a **Market Movers** table, an interactive **Stock Chart** (candlestick or line) and a **Fundamentals** widget with company financials from SEC filings. They cover US stocks and ETFs, with delayed prices during US market hours.
 
 No API key, no sign-up, no build step. Paste two lines of HTML and you're done.
 
@@ -13,6 +13,7 @@ No API key, no sign-up, no build step. Paste two lines of HTML and you're done.
 </p>
 <p><img src="docs/tickertape.png" alt="Quotelinks Ticker Tape widget" width="720"></p>
 <p><img src="docs/stockchart.png" alt="Quotelinks Stock Chart widget showing NVDA candlesticks" width="720"></p>
+<p><img src="docs/fundamentals.png" alt="Quotelinks Fundamentals widget showing MSFT revenue, net income, EPS and margins" width="720"></p>
 
 | Widget | What it shows | Generator |
 |---|---|---|
@@ -20,6 +21,7 @@ No API key, no sign-up, no build step. Paste two lines of HTML and you're done.
 | Ticker Tape | A scrolling strip of up to 20 symbols with price and % change | [tickertape.html](https://www.quotelinks.com/widgets/tickertape.html) |
 | Market Movers | Top gainers, losers and most active, for stocks or ETFs | [movers.html](https://www.quotelinks.com/widgets/movers.html) |
 | Stock Chart | Interactive candlestick or line chart with volume, 1M to 5Y and Max, the change over the range, and a tooltip for any day | [stockchart.html](https://www.quotelinks.com/widgets/stockchart.html) |
+| Fundamentals | Revenue and net income bars, revenue growth, diluted EPS and gross, operating and net margins for 5 fiscal years or 8 quarters | [fundamentals.html](https://www.quotelinks.com/widgets/fundamentals.html) |
 
 ---
 
@@ -100,12 +102,35 @@ The lists cover US stocks with a price of at least $1 and a market cap of at lea
 
 Candles are daily while they fit, then weekly or monthly, with volume bars underneath. History covers about five years for stocks and about ten years for ETFs. For an ETF, link to `/etfs/<symbol>.html` ("SPY ETF chart").
 
+### Fundamentals
+
+This one is an `<iframe>` embed, with the credit line under the frame:
+
+```html
+<iframe src="https://www.quotelinks.com/widgets/embed/fundamentals.html?symbol=MSFT&amp;page=1" title="MSFT financials" loading="lazy"
+  style="display:block;width:100%;max-width:760px;height:560px;border:0"></iframe>
+<p style="max-width:760px;margin:6px 0 0;font-size:13px"><a href="https://www.quotelinks.com/stocks/msft.html">MSFT stock financials</a> by
+  <a href="https://www.quotelinks.com/">Quotelinks</a></p>
+<script src="https://www.quotelinks.com/widgets/resize.js" async></script>
+```
+
+| URL parameter | Values |
+|---|---|
+| `symbol` | Ticker of a company that files financial statements with the SEC, e.g. `MSFT`, `JPM`, `BRK.B` (or `BRK-B`) |
+| `size` | `full` (default: 5 fiscal years or 8 quarters, up to 760 px wide) or `compact` (the latest 4 periods, up to 400 px; use `max-width:400px;height:510px`) |
+| `period` | `annual` (default) or `quarterly`: the view shown first. Visitors can switch. |
+| `theme` | `light` (default), `dark` or `auto` |
+| `page` | `1` adds a "Full financials" link inside the widget. Use it only for stocks that have a page on quotelinks.com; the [generator](https://www.quotelinks.com/widgets/fundamentals.html) sets it for you. |
+| `name` | Optional company name to show instead of the SEC registrant name |
+
+The figures come from 10-K and 10-Q filings. Banks and insurers that report no revenue line show net income and EPS only; ETFs and funds are not covered. `resize.js` is optional: it fits the frame's height to the widget, and without it the frame keeps the height in the `style`. For a stock without a Quotelinks page, link the credit line to `https://www.quotelinks.com/widgets/fundamentals.html` ("Financials widget").
+
 ---
 
 ## Features
 
 - **Lightweight:** each script is about 5 KB gzipped (the Stock Chart about 11 KB), has no dependencies, and makes one JSON request per widget, once per page load.
-- **Isolated styling:** rendering happens inside a Shadow DOM, so your CSS and the widget's CSS never clash.
+- **Isolated styling:** rendering happens inside a Shadow DOM (an iframe for Fundamentals), so your CSS and the widget's CSS never clash.
 - **Light, dark and auto themes**, and responsive layouts that work from about 240–300 px wide.
 - **Accessible:** keyboard-navigable tabs, the ticker pauses on hover or keyboard focus, it respects "reduce motion", and the chart can be read with the arrow keys.
 - **Several widgets per page:** load each script once and add as many `<div>`s as you like. Widgets added later by page builders are picked up automatically, or you can call `qlStockcard.scan()`, `qlTickertape.scan()`, `qlMovers.scan()` or `qlStockchart.scan()`.
@@ -125,7 +150,8 @@ These work anywhere you can paste HTML:
 
 The [`examples/`](examples/) folder has ready-to-open HTML pages:
 
-- [`examples/index.html`](examples/index.html): all four widgets on one page
+- [`examples/index.html`](examples/index.html): all five widgets on one page
+- [`examples/fundamentals.html`](examples/fundamentals.html): the Fundamentals widget in full, compact and dark variants
 - [`examples/dark-theme.html`](examples/dark-theme.html): dark theme on a dark page
 - [`examples/blog-sidebar.html`](examples/blog-sidebar.html): a typical blog layout with a sidebar card and a movers table
 
@@ -139,8 +165,9 @@ Open any of them straight from disk; no server is needed.
 
 - Quotes are **delayed**, not real-time. During US market hours the Stock Card, Ticker Tape and Stock Chart show prices delayed 15 to 20 minutes, refreshed on the server every 5 minutes; the widgets load them once when the page opens and do not update while it stays open. Outside market hours they show the last close.
 - Market Movers uses end-of-day data (the last close), refreshed after each US trading session.
+- Fundamentals shows figures from companies' SEC filings (10-K and 10-Q), not market prices.
 - They are provided for information only and are **not investment advice**.
-- Please keep the credit links inside each `<div>`. They are shown in the widget footer, and if a symbol is missing, the widget uses them to work out which one to show.
+- Please keep the credit links inside each `<div>` (for Fundamentals, the credit line under the frame). They are shown in the widget footer, and if a symbol is missing, the widget uses them to work out which one to show.
 
 ## License
 

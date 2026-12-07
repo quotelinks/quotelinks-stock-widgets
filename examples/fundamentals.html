@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quotelinks Fundamentals Widget – Examples</title>
+<style>
+  body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2937;background:#f8fafc}
+  main{max-width:960px;margin:0 auto;padding:24px 16px}
+  h1{font-size:28px;margin:8px 0}
+  h2{font-size:20px;margin:32px 0 12px}
+  .row{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start}
+  .row>div{flex:1 1 300px;max-width:400px}
+  .dark{background:#0f172a;color:#e5e7eb;padding:20px;border-radius:12px}
+  .dark a{color:#93c5fd}
+  .credit{margin:6px 0 0;font-size:13px}
+  code{background:#eef2f7;padding:2px 6px;border-radius:4px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Fundamentals widget</h1>
+  <p>Company financials from SEC filings. Get the code at
+     <a href="https://www.quotelinks.com/widgets/fundamentals.html">quotelinks.com/widgets/fundamentals.html</a>.</p>
+
+  <h2>Full size, annual</h2>
+  <iframe src="https://www.quotelinks.com/widgets/embed/fundamentals.html?symbol=MSFT&amp;page=1" title="MSFT financials" loading="lazy"
+    style="display:block;width:100%;max-width:760px;height:560px;border:0"></iframe>
+  <p class="credit" style="max-width:760px"><a href="https://www.quotelinks.com/stocks/msft.html">MSFT stock financials</a> by
+    <a href="https://www.quotelinks.com/">Quotelinks</a></p>
+
+  <h2>Compact</h2>
+  <p>Add <code>size=compact</code>; <code>period=quarterly</code> opens on the quarterly view.</p>
+  <div class="row">
+    <div>
+      <iframe src="https://www.quotelinks.com/widgets/embed/fundamentals.html?symbol=NVDA&amp;size=compact&amp;page=1" title="NVDA financials" loading="lazy"
+        style="display:block;width:100%;max-width:400px;height:510px;border:0"></iframe>
+      <p class="credit"><a href="https://www.quotelinks.com/stocks/nvda.html">NVDA stock financials</a> by
+        <a href="https://www.quotelinks.com/">Quotelinks</a></p>
+    </div>
+    <div>
+      <iframe src="https://www.quotelinks.com/widgets/embed/fundamentals.html?symbol=AAPL&amp;size=compact&amp;period=quarterly&amp;page=1" title="AAPL financials" loading="lazy"
+        style="display:block;width:100%;max-width:400px;height:510px;border:0"></iframe>
+      <p class="credit"><a href="https://www.quotelinks.com/stocks/aapl.html">AAPL stock financials</a> by
+        <a href="https://www.quotelinks.com/">Quotelinks</a></p>
+    </div>
+  </div>
+
+  <h2>Dark theme</h2>
+  <div class="dark">
+    <iframe src="https://www.quotelinks.com/widgets/embed/fundamentals.html?symbol=AMZN&amp;theme=dark&amp;period=quarterly&amp;page=1" title="AMZN financials" loading="lazy"
+      style="display:block;width:100%;max-width:760px;height:580px;border:0"></iframe>
+    <p class="credit" style="max-width:760px"><a href="https://www.quotelinks.com/stocks/amzn.html">AMZN stock financials</a> by
+      <a href="https://www.quotelinks.com/">Quotelinks</a></p>
+  </div>
+</main>
+
+<!-- optional: fits each frame's height to its widget -->
+<script src="https://www.quotelinks.com/widgets/resize.js" async></script>
+</body>
+</html>
