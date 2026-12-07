@@ -17,7 +17,7 @@ No API key, no sign-up, no build step. Paste two lines of HTML and you're done.
 
 | Widget | What it shows | Generator |
 |---|---|---|
-| Stock Card | Price, change, day range, 52-week range, market cap, P/E (or net assets and expense ratio for ETFs), and a sparkline | [stockcard.html](https://www.quotelinks.com/widgets/stockcard.html) |
+| Stock Card | Price, change, day range, 52-week range, market cap, P/E (or net assets and expense ratio for ETFs), and a price chart with 1M / 3M / 1Y / 5Y buttons | [stockcard.html](https://www.quotelinks.com/widgets/stockcard.html) |
 | Ticker Tape | A scrolling strip of up to 20 symbols with price and % change | [tickertape.html](https://www.quotelinks.com/widgets/tickertape.html) |
 | Market Movers | Top gainers, losers and most active, for stocks or ETFs | [movers.html](https://www.quotelinks.com/widgets/movers.html) |
 | Stock Chart | Interactive candlestick or line chart with volume, 1M to 5Y and Max, the change over the range, and a tooltip for any day | [stockchart.html](https://www.quotelinks.com/widgets/stockchart.html) |
@@ -42,6 +42,7 @@ No API key, no sign-up, no build step. Paste two lines of HTML and you're done.
 | `data-symbol` | Ticker, e.g. `AAPL`, `SPY`, `BRK.B` (or `BRK-B`). If omitted, it's taken from the first link. |
 | `data-size` | `full` (default) or `compact` |
 | `data-theme` | `light` (default), `dark` or `auto` (follows the visitor's system setting) |
+| `data-range` | `1m`, `3m`, `1y` (default) or `5y`: the chart range the full card opens with. Visitors can switch. |
 
 For an ETF, link to `/etfs/<symbol>.html` instead of `/stocks/<symbol>.html`.
 
