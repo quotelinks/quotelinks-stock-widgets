@@ -1,6 +1,6 @@
 # Quotelinks Stock Widgets
 
-Free, embeddable stock market widgets for any website or blog: a **Stock Card**, a scrolling **Ticker Tape**, a **Market Movers** table, an interactive **Stock Chart** (candlestick or line) and a **Fundamentals** widget with company financials from SEC filings. They cover US stocks and ETFs, with delayed prices during US market hours.
+Free, embeddable stock market widgets for any website or blog: a **Stock Card**, a scrolling **Ticker Tape**, a **Market Movers** table, an interactive **Stock Chart** (candlestick or line), inline **Ticker Tags** for quotes inside your text, and a **Fundamentals** widget with company financials from SEC filings. They cover US stocks and ETFs, with delayed prices during US market hours.
 
 No API key, no sign-up, no build step. Paste two lines of HTML and you're done.
 
@@ -21,6 +21,7 @@ No API key, no sign-up, no build step. Paste two lines of HTML and you're done.
 | Ticker Tape | A scrolling strip of up to 20 symbols with price and % change | [tickertape.html](https://www.quotelinks.com/widgets/tickertape.html) |
 | Market Movers | Top gainers, losers and most active, for stocks or ETFs | [movers.html](https://www.quotelinks.com/widgets/movers.html) |
 | Stock Chart | Interactive candlestick or line chart with volume, 1M to 5Y and Max, the change over the range, and a tooltip for any day | [stockchart.html](https://www.quotelinks.com/widgets/stockchart.html) |
+| Ticker Tag | The day's change right after a ticker inside your text (`AAPL +1.20%`), with a quote card on hover; links or `$TICKER` cashtags | [tickertag.html](https://www.quotelinks.com/widgets/tickertag.html) |
 | Fundamentals | Revenue and net income bars, revenue growth, diluted EPS and gross, operating and net margins for 5 fiscal years or 8 quarters | [fundamentals.html](https://www.quotelinks.com/widgets/fundamentals.html) |
 
 ---
@@ -103,6 +104,35 @@ The lists cover US stocks with a price of at least $1 and a market cap of at lea
 
 Candles are daily while they fit, then weekly or monthly, with volume bars underneath. History covers about five years for stocks and about ten years for ETFs. For an ETF, link to `/etfs/<symbol>.html` ("SPY ETF chart").
 
+### Ticker Tag
+
+Write each ticker as a normal link with the class `ql-tickertag`; the script adds the quote after the link text:
+
+```html
+Shares of <a class="ql-tickertag" href="https://www.quotelinks.com/stocks/aapl.html">AAPL</a> and
+<a class="ql-tickertag" href="https://www.quotelinks.com/stocks/msft.html">Microsoft</a> moved today.
+
+<script src="https://www.quotelinks.com/widgets/tickertag.js" async></script>
+```
+
+Or mark a block with `data-ql-cashtags` and every `$TICKER` cashtag in it becomes a tag, linked to that symbol's page:
+
+```html
+<div data-ql-cashtags>
+  <p>I added to $MSFT and $SPY this week and sold half of my $NVDA.</p>
+</div>
+```
+
+| Attribute | Values |
+|---|---|
+| `data-show` | `change` (default: `+1.20%`), `price` (`$345.87`) or `both` |
+| `data-theme` | `light` (default), `dark` or `auto`: colours for a light or dark page background |
+| `data-card` | `off` turns the hover card off |
+| `data-symbol` | Ticker, only needed when the link doesn't point to the symbol's Quotelinks page |
+| `data-ql-cashtags` | On a container: tag every cashtag inside it. `data-ql-cashtags="off"` on a part leaves it out. |
+
+Put the options on a link, or on the `data-ql-cashtags` element for all cashtags in it. For an ETF, link to `/etfs/<symbol>.html`. Only symbols Quotelinks covers are tagged, so prices like `$5` and unknown tickers stay plain text; links, code blocks and form fields are skipped. Up to 60 different symbols per page.
+
 ### Fundamentals
 
 This one is an `<iframe>` embed, with the credit line under the frame:
@@ -134,7 +164,7 @@ The figures come from 10-K and 10-Q filings. Banks and insurers that report no r
 - **Isolated styling:** rendering happens inside a Shadow DOM (an iframe for Fundamentals), so your CSS and the widget's CSS never clash.
 - **Light, dark and auto themes**, and responsive layouts that work from about 240–300 px wide.
 - **Accessible:** keyboard-navigable tabs, the ticker pauses on hover or keyboard focus, it respects "reduce motion", and the chart can be read with the arrow keys.
-- **Several widgets per page:** load each script once and add as many `<div>`s as you like. Widgets added later by page builders are picked up automatically, or you can call `qlStockcard.scan()`, `qlTickertape.scan()`, `qlMovers.scan()` or `qlStockchart.scan()`.
+- **Several widgets per page:** load each script once and add as many `<div>`s as you like. Widgets added later by page builders are picked up automatically, or you can call `qlStockcard.scan()`, `qlTickertape.scan()`, `qlMovers.scan()`, `qlStockchart.scan()` or `qlTickertag.scan()`.
 - **Stable embed contract:** script URLs and attributes are never renamed or removed, so an embed keeps working indefinitely.
 
 ## Platforms
@@ -152,6 +182,7 @@ These work anywhere you can paste HTML:
 The [`examples/`](examples/) folder has ready-to-open HTML pages:
 
 - [`examples/index.html`](examples/index.html): all five widgets on one page
+- [`examples/tickertag.html`](examples/tickertag.html): Ticker Tags as links and as cashtags, light and dark
 - [`examples/fundamentals.html`](examples/fundamentals.html): the Fundamentals widget in full, compact and dark variants
 - [`examples/dark-theme.html`](examples/dark-theme.html): dark theme on a dark page
 - [`examples/blog-sidebar.html`](examples/blog-sidebar.html): a typical blog layout with a sidebar card and a movers table
