@@ -15,11 +15,13 @@
  *
  * The Quotelinks link inside the div stays in the host page (light DOM) and is shown at the right end of the strip
  * through a named slot; it is never removed, hidden or changed. Each symbol opens its quotelinks.com page in a new tab.
- * Rendering is in a Shadow DOM. One request per tape, once per page load (no polling): /widgets/api/tickertape.php
- * (2026-11-10: delayed intraday prices during US market hours, refreshed on the server every 5 min; the latest close
- * otherwise). The label shows "As of 11:42 AM ET" for intraday prices, "Close Nov 10" for closing prices.
+ * Rendering is in a Shadow DOM. One request per tape, once per page load (no polling): /widgets/api/tickertape.php.
+ * 2026-11-17: no price-time label in the strip (the API's t / d fields are ignored).
  * Scrolling pauses on hover / keyboard focus and when the strip is off screen; "reduce motion" visitors get a still strip.
  * 2026-11-10: pause on :focus-visible only (a clicked symbol no longer keeps the strip paused after returning to the tab).
+ * 2026-12-06: the API is always quotelinks.com (also for self-hosted / bundled copies of this file); a failed request
+ * is tried once more and is not remembered; changing a data-* attribute on the div re-renders the strip;
+ * data-theme="auto" follows the system setting while the page is open. No attribute or markup change.
  */
 (function () {
   'use strict';
@@ -27,11 +29,19 @@
 
   var script = document.currentScript;
   var BASE = 'https://www.quotelinks.com';
-  try { if (script && script.src) BASE = new URL(script.src).origin; } catch (e) {}
+  // The API lives on quotelinks.com. The script's own origin is used only when it is a quotelinks host or a local
+  // development name: a copy that a site serves itself, or that an optimizer merged into the site's own bundle,
+  // must still call quotelinks.com (2026-12-06; before, such copies called the host site and showed "unavailable").
+  try {
+    if (script && script.src) {
+      var su = new URL(script.src);
+      if (/^https?:$/.test(su.protocol) && /(^|\.)quotelinks\.com$|^localhost$|^127\.0\.0\.1$|\.localhost$|\.test$/i.test(su.hostname)) BASE = su.origin;
+    }
+  } catch (e) {}
   var API = BASE + '/widgets/api/tickertape.php';
   var SEL = '.ql-tickertape';
+  var ATTRS = ['data-symbols', 'data-size', 'data-theme', 'data-style', 'data-speed'];
   var SPEED = { slow: 30, normal: 50, fast: 80 };     // pixels per second
-  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var cache = {};
 
   var CSS = [
@@ -69,8 +79,6 @@
     '.ph{color:var(--mu)}',
     '.na{display:flex;align-items:center;padding:0 16px;color:var(--mu);height:100%}',
     '.by{flex:none;display:flex;align-items:center;gap:4px;padding:0 14px;font-size:11.5px;color:var(--mu);border-left:1px solid var(--ln);background:var(--bg);white-space:nowrap}',
-    '.as{font-size:10.5px;margin-right:6px}',
-    '@container (max-width:560px){.as{display:none}}',
     '@container (max-width:420px){.q{display:none}.by{padding:0 10px}}',
     '::slotted(a){color:var(--ac)!important;font-weight:700!important;text-decoration:none!important;font-size:inherit!important;font-family:inherit!important;background:none!important;border:0!important;padding:0!important;margin:0!important;box-shadow:none!important}',
     '::slotted(a:hover){text-decoration:underline!important}',
@@ -80,17 +88,6 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
   function num(v, d) { return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
   function show(s) { return s.replace(/-/g, '.'); }
-  function day(d) { var m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(d || ''); return m ? MON[+m[2] - 1] + ' ' + (+m[3]) : ''; }
-  // Label for a reply: "As of 11:42 AM ET" (intraday, j.t) or "Close Nov 10" (j.d), '' if neither.
-  function stamp(j) {
-    if (j.t) {
-      try {
-        return 'As of ' + new Date(j.t * 1000).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET';
-      } catch (e) { return ''; }
-    }
-    var d = day(j.d);
-    return d ? 'Close ' + d : '';
-  }
   function norm(list) {
     var out = [];
     (list || '').split(/[\s,;]+/).forEach(function (s) {
@@ -113,16 +110,29 @@
       (clone ? ' tabindex="-1" aria-hidden="true"' : '') + '>' + h + '</a>';
   }
 
+
+  // GET JSON. null = a definite "no" (404 / 400 or a reply that fails ok()); a network error, 429 or 5xx is tried
+  // once more after 3 s and then rejects, so the caller can forget the request instead of keeping the failure.
+  function getJson(url, ok, tries) {
+    return fetch(url, { credentials: 'omit' }).then(function (r) {
+      if (r.ok) return r.json();
+      if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) return null;
+      throw new Error('http ' + r.status);
+    }).then(function (j) { return j && ok(j) ? j : null; }, function (e) {
+      if (tries > 0) return new Promise(function (res) { setTimeout(res, 3000); }).then(function () { return getJson(url, ok, tries - 1); });
+      throw e;
+    });
+  }
+
   function load(syms) {
     var key = syms.join(',');
     if (!cache[key]) {
-      cache[key] = fetch(API + (key ? '?symbols=' + encodeURIComponent(key) : ''), { credentials: 'omit' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) { return j && j.v === 1 && j.q ? j : null; })
-        .catch(function () { return null; });
+      cache[key] = getJson(API + (key ? '?symbols=' + encodeURIComponent(key) : ''), function (j) { return j.v === 1 && j.q; }, 1)
+        .catch(function () { delete cache[key]; return null; });
     }
     return cache[key];
   }
+  function sig(el) { return ATTRS.map(function (a) { return el.getAttribute(a) || ''; }).join('\u0001'); }
 
   function brandLink(el) {
     for (var i = 0; i < el.children.length; i++) {
@@ -135,33 +145,50 @@
   }
 
   function render(el) {
-    if (!el.attachShadow || el.__qltt) return;
-    el.__qltt = 1;
+    if (!el.attachShadow) return;
+    var sg = sig(el);
+    if (el.__qltt) {                                               // rendered: again only when an attribute changed
+      if (el.__qlttSig === undefined || el.__qlttSig === sg) return;
+      if (el.__qlttOff) { try { el.__qlttOff(); } catch (e) {} }
+    }
+    el.__qltt = 1; el.__qlttSig = sg;
+    var offs = [], dead = false;
+    el.__qlttOff = function () { dead = true; offs.forEach(function (f) { try { f(); } catch (e) {} }); };
     var brand = brandLink(el);
     if (brand) brand.setAttribute('slot', 'brand');
     var root = el.shadowRoot || el.attachShadow({ mode: 'open' });
     var syms = norm(el.getAttribute('data-symbols'));
+    // nothing usable in data-symbols: the default list is shown, as it always was (kept for existing embeds)
+    if (!syms.length && (el.getAttribute('data-symbols') || '').trim() && window.console && console.warn)
+      console.warn('Quotelinks ticker tape: no valid US stock / ETF symbol in data-symbols="' + el.getAttribute('data-symbols') + '"; showing the default list.');
     var size = (el.getAttribute('data-size') || '').toLowerCase() === 'compact' ? ' cmp' : '';
     var th = (el.getAttribute('data-theme') || 'light').toLowerCase();
-    var dark = th === 'dark' || (th === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+    var mq = th === 'auto' && window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+    var dark = th === 'dark' || !!(mq && mq.matches);
     var boxed = (el.getAttribute('data-style') || '').toLowerCase() === 'boxed';
     var sp = (el.getAttribute('data-speed') || 'normal').toLowerCase();
     var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
     var pxps = sp === 'still' || reduce ? 0 : (SPEED[sp] || SPEED.normal);
-    var cls = 't still' + size + (dark ? ' dk' : '') + (boxed ? ' bx' : '');
+    var cls = function () { return 't still' + size + (dark ? ' dk' : '') + (boxed ? ' bx' : ''); };
+    if (mq) {                                                      // data-theme="auto": follow the system setting live
+      var onScheme = function () { dark = mq.matches; var tt = root.querySelector('.t'); if (tt) tt.classList.toggle('dk', dark); };
+      if (mq.addEventListener) { mq.addEventListener('change', onScheme); offs.push(function () { mq.removeEventListener('change', onScheme); }); }
+      else if (mq.addListener) { mq.addListener(onScheme); offs.push(function () { mq.removeListener(onScheme); }); }
+    }
     var by = brand ? '<slot name="brand"></slot>' : '<a class="ow" href="' + BASE + '/" target="_blank" rel="noopener">Quotelinks</a>';
 
-    var paint = function (inner, asof) {
-      root.innerHTML = '<style>' + CSS + '</style><div class="w"><div class="' + cls + '" role="region" aria-label="Stock quotes">' +
+    var paint = function (inner) {
+      root.innerHTML = '<style>' + CSS + '</style><div class="w"><div class="' + cls() + '" role="region" aria-label="Stock quotes">' +
         '<div class="vp"><div class="tr">' + inner + '</div></div>' +
-        '<div class="by">' + (asof ? '<span class="as"' + (/^As/.test(asof) ? ' title="Delayed quotes"' : '') + '>' + esc(asof) + '</span>' : '') + '<span class="q">Quotes by</span> ' + by + '</div></div></div>';
+        '<div class="by"><span class="q">Quotes by</span> ' + by + '</div></div></div>';
     };
-    paint(syms.length ? syms.map(function (s) { return item({ s: s }); }).join('') : '<span class="na">Loading quotes\u2026</span>', '');
+    paint(syms.length ? syms.map(function (s) { return item({ s: s }); }).join('') : '<span class="na">Loading quotes\u2026</span>');
 
     load(syms).then(function (j) {
-      if (!j || !j.q.length) { paint('<span class="na">Quotes unavailable</span>', ''); return; }
+      if (dead) return;
+      if (!j || !j.q.length) { paint('<span class="na">Quotes unavailable</span>'); return; }
       var html = j.q.map(function (e) { return item(e, false); }).join('');
-      paint(html, stamp(j));
+      paint(html);
       var t = root.querySelector('.t'), tr = root.querySelector('.tr'), vp = root.querySelector('.vp');
       var running = false;
       var fit = function () {
@@ -179,9 +206,13 @@
         }
       };
       fit();
-      if (window.ResizeObserver) { var rt = 0; new ResizeObserver(function () { clearTimeout(rt); rt = setTimeout(fit, 150); }).observe(el); }
+      if (window.ResizeObserver) {
+        var rt = 0, ro = new ResizeObserver(function () { clearTimeout(rt); rt = setTimeout(function () { if (!dead) fit(); }, 150); });
+        ro.observe(el); offs.push(function () { clearTimeout(rt); ro.disconnect(); });
+      }
       if (window.IntersectionObserver) {
-        new IntersectionObserver(function (es) { es.forEach(function (x) { t.classList.toggle('off', !x.isIntersecting); }); }).observe(el);
+        var io = new IntersectionObserver(function (es) { es.forEach(function (x) { t.classList.toggle('off', !x.isIntersecting); }); });
+        io.observe(el); offs.push(function () { io.disconnect(); });
       }
     });
   }
@@ -197,6 +228,6 @@
   if (window.MutationObserver) {
     var mt = 0;
     new MutationObserver(function () { clearTimeout(mt); mt = setTimeout(scan, 50); })
-      .observe(document.documentElement, { childList: true, subtree: true });
+      .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ATTRS });
   }
 })();

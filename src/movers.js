@@ -17,6 +17,10 @@
  * The two links inside the div stay in the host page (light DOM) and are shown in the footer through named slots;
  * they are never removed, hidden or changed. Each row opens that symbol's quotelinks.com page in a new tab.
  * Rendering is in a Shadow DOM. One request per widget: /widgets/api/movers.php (end-of-day data, cached 15 min).
+ * 2026-12-06: the API is always quotelinks.com (also for self-hosted / bundled copies of this file); a failed request
+ * is tried once more and is not remembered; an unchanged price (0.00%) is shown neutral, not as a gain; changing a
+ * data-* attribute on the div re-renders the widget; data-theme="auto" follows the system setting while the page is
+ * open. No attribute or markup change.
  */
 (function () {
   'use strict';
@@ -24,9 +28,18 @@
 
   var script = document.currentScript;
   var BASE = 'https://www.quotelinks.com';
-  try { if (script && script.src) BASE = new URL(script.src).origin; } catch (e) {}
+  // The API lives on quotelinks.com. The script's own origin is used only when it is a quotelinks host or a local
+  // development name: a copy that a site serves itself, or that an optimizer merged into the site's own bundle,
+  // must still call quotelinks.com (2026-12-06; before, such copies called the host site and showed "unavailable").
+  try {
+    if (script && script.src) {
+      var su = new URL(script.src);
+      if (/^https?:$/.test(su.protocol) && /(^|\.)quotelinks\.com$|^localhost$|^127\.0\.0\.1$|\.localhost$|\.test$/i.test(su.hostname)) BASE = su.origin;
+    }
+  } catch (e) {}
   var API = BASE + '/widgets/api/movers.php?market=';
   var SEL = '.ql-movers';
+  var ATTRS = ['data-market', 'data-rows', 'data-tab', 'data-size', 'data-theme'];
   var TABS = [['gainers', 'Gainers'], ['losers', 'Losers'], ['active', 'Most active']];
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var cache = {};
@@ -64,7 +77,7 @@
     '.p{flex:none;font-variant-numeric:tabular-nums;text-align:right;min-width:52px}',
     '.v{flex:none;font-size:12px;color:var(--mu);font-variant-numeric:tabular-nums;text-align:right;min-width:40px}',
     '.c{flex:none;font-weight:600;font-size:12.5px;font-variant-numeric:tabular-nums;padding:2px 6px;border-radius:6px;min-width:62px;text-align:right}',
-    '.c.u{color:var(--up);background:var(--ups)}.c.d{color:var(--dn);background:var(--dns)}',
+    '.c.u{color:var(--up);background:var(--ups)}.c.d{color:var(--dn);background:var(--dns)}.c.f{color:var(--mu);background:var(--hov)}',
     '.ph{height:12px;border-radius:6px;background:var(--ln);margin:12px 16px}',
     '.na{padding:18px 16px;color:var(--mu)}',
     '.ft{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 16px;border-top:1px solid var(--ln);font-size:12px;color:var(--mu)}',
@@ -92,24 +105,37 @@
   function rowsHtml(list, tab, n) {
     if (!list || !list.length) return '<div class="na">No movers for this session</div>';
     return '<ol' + (tab === 'active' ? ' class="act"' : '') + '>' + list.slice(0, n).map(function (e) {
-      var up = e.cp >= 0;
+      var dir = e.cp > 0 ? 'u' : e.cp < 0 ? 'd' : 'f';
       return '<li><a href="' + esc(BASE + e.u) + '" target="_blank" rel="noopener" title="' + esc(show(e.s)) + ' quote">' +
         '<span class="id"><span class="s">' + esc(show(e.s)) + '</span><span class="n">' + esc(e.n) + '</span></span>' +
         (tab === 'active' && e.vol ? '<span class="v" title="Volume">' + vol(e.vol) + '</span>' : '') +
         '<span class="p">' + price(e.p) + '</span>' +
-        '<span class="c ' + (up ? 'u' : 'd') + '">' + (up ? '+' : '') + num(e.cp, 2) + '%</span></a></li>';
+        '<span class="c ' + dir + '">' + (dir === 'u' ? '+' : '') + num(e.cp || 0, 2) + '%</span></a></li>';
     }).join('') + '</ol>';
+  }
+
+
+  // GET JSON. null = a definite "no" (404 / 400 or a reply that fails ok()); a network error, 429 or 5xx is tried
+  // once more after 3 s and then rejects, so the caller can forget the request instead of keeping the failure.
+  function getJson(url, ok, tries) {
+    return fetch(url, { credentials: 'omit' }).then(function (r) {
+      if (r.ok) return r.json();
+      if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) return null;
+      throw new Error('http ' + r.status);
+    }).then(function (j) { return j && ok(j) ? j : null; }, function (e) {
+      if (tries > 0) return new Promise(function (res) { setTimeout(res, 3000); }).then(function () { return getJson(url, ok, tries - 1); });
+      throw e;
+    });
   }
 
   function load(market) {
     if (!cache[market]) {
-      cache[market] = fetch(API + market, { credentials: 'omit' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) { return j && j.v === 1 && j.gainers ? j : null; })
-        .catch(function () { return null; });
+      cache[market] = getJson(API + market, function (j) { return j.v === 1 && j.gainers; }, 1)
+        .catch(function () { delete cache[market]; return null; });
     }
     return cache[market];
   }
+  function sig(el) { return ATTRS.map(function (a) { return el.getAttribute(a) || ''; }).join('\u0001'); }
 
   // host links: one to a quotelinks page other than the home page = "more", one to the home page = "brand"
   function links(el) {
@@ -126,8 +152,15 @@
   }
 
   function render(el) {
-    if (!el.attachShadow || el.__qlmv) return;
-    el.__qlmv = 1;
+    if (!el.attachShadow) return;
+    var sg = sig(el);
+    if (el.__qlmv) {                                               // rendered: again only when an attribute changed
+      if (el.__qlmvSig === undefined || el.__qlmvSig === sg) return;
+      if (el.__qlmvOff) { try { el.__qlmvOff(); } catch (e) {} }
+    }
+    el.__qlmv = 1; el.__qlmvSig = sg;
+    var offs = [], dead = false;
+    el.__qlmvOff = function () { dead = true; offs.forEach(function (f) { try { f(); } catch (e) {} }); };
     var st = links(el);
     if (st.more) st.more.setAttribute('slot', 'more');
     if (st.brand) st.brand.setAttribute('slot', 'brand');
@@ -137,7 +170,13 @@
     var tab = (el.getAttribute('data-tab') || 'gainers').toLowerCase();
     if (!/^(gainers|losers|active)$/.test(tab)) tab = 'gainers';
     var th = (el.getAttribute('data-theme') || 'light').toLowerCase();
-    var dark = th === 'dark' || (th === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+    var mq = th === 'auto' && window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+    var dark = th === 'dark' || !!(mq && mq.matches);
+    if (mq) {                                                      // data-theme="auto": follow the system setting live
+      var onScheme = function () { var bx = root.querySelector('.m'); if (bx) bx.classList.toggle('dk', mq.matches); };
+      if (mq.addEventListener) { mq.addEventListener('change', onScheme); offs.push(function () { mq.removeEventListener('change', onScheme); }); }
+      else if (mq.addListener) { mq.addListener(onScheme); offs.push(function () { mq.removeListener(onScheme); }); }
+    }
     var cmp = (el.getAttribute('data-size') || '').toLowerCase() === 'compact';
     var title = etf ? 'ETF Movers' : 'Market Movers';
     var uid = 'qlmv' + Math.random().toString(36).slice(2, 8);
@@ -174,6 +213,7 @@
     });
 
     load(etf ? 'etfs' : 'stocks').then(function (j) {
+      if (dead) return;
       if (!j) { panel.innerHTML = '<div class="na">Movers unavailable</div>'; return; }
       data = j;
       if (j.d) root.querySelector('.as').textContent = 'Close \u00b7 ' + day(j.d);
@@ -192,6 +232,6 @@
   if (window.MutationObserver) {
     var t = 0;
     new MutationObserver(function () { clearTimeout(t); t = setTimeout(scan, 50); })
-      .observe(document.documentElement, { childList: true, subtree: true });
+      .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ATTRS });
   }
 })();

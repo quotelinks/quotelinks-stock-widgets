@@ -21,6 +21,11 @@
  * 2026-11-10: during US market hours the last bar is today's delayed intraday price (refreshed on the server every
  * 5 min); the line under the price reads "Delayed \u00b7 as of 11:42 AM ET", otherwise "Close \u00b7 Nov 10, 2026".
  * Charts added later (page builders) are picked up automatically; window.qlStockchart.scan() also works.
+ * 2026-12-06: the API is always quotelinks.com (also for self-hosted / bundled copies of this file); a failed request
+ * is tried once more and is not remembered (the Candles button is only switched off when the reply really has no
+ * open/high/low); with no usable symbol, or one quotelinks doesn't have, the footer links to the stock lists instead
+ * of a page that doesn't exist; the built-in footer links open in a new tab; changing a data-* attribute re-renders
+ * the chart. No attribute or markup change.
  */
 (function () {
   'use strict';
@@ -28,9 +33,18 @@
 
   var script = document.currentScript;
   var BASE = 'https://www.quotelinks.com';
-  try { if (script && script.src && /^https?:/.test(script.src)) BASE = new URL(script.src).origin; } catch (e) {}
+  // The API lives on quotelinks.com. The script's own origin is used only when it is a quotelinks host or a local
+  // development name: a copy that a site serves itself, or that an optimizer merged into the site's own bundle,
+  // must still call quotelinks.com (2026-12-06; before, such copies called the host site and showed "unavailable").
+  try {
+    if (script && script.src) {
+      var su = new URL(script.src);
+      if (/^https?:$/.test(su.protocol) && /(^|\.)quotelinks\.com$|^localhost$|^127\.0\.0\.1$|\.localhost$|\.test$/i.test(su.hostname)) BASE = su.origin;
+    }
+  } catch (e) {}
   var API = BASE + '/widgets/api/stockchart.php?symbol=';
   var SEL = '.ql-stockchart';
+  var ATTRS = ['data-symbol', 'data-range', 'data-size', 'data-theme', 'data-type'];
   var cache = {};
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   // id, months (0 = special), label
@@ -117,6 +131,20 @@
     return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p;
   }
 
+
+  // GET JSON. null = a definite "no" (404 / 400 or a reply that fails ok()); a network error, 429 or 5xx is tried
+  // once more after 3 s and then rejects, so the caller can forget the request instead of keeping the failure.
+  function getJson(url, ok, tries) {
+    return fetch(url, { credentials: 'omit' }).then(function (r) {
+      if (r.ok) return r.json();
+      if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) return null;
+      throw new Error('http ' + r.status);
+    }).then(function (j) { return j && ok(j) ? j : null; }, function (e) {
+      if (tries > 0) return new Promise(function (res) { setTimeout(res, 3000); }).then(function () { return getJson(url, ok, tries - 1); });
+      throw e;
+    });
+  }
+
   // ohlc: also open/high/low/volume (candles). A reply with OHLC also serves line charts.
   function load(sym, ohlc) {
     var pre = window.qlStockchartData && window.qlStockchartData[sym];   // preview / test hook
@@ -124,13 +152,13 @@
     var key = sym + (ohlc ? '|o' : '');
     if (!ohlc && cache[sym + '|o']) return cache[sym + '|o'];
     if (!cache[key]) {
-      cache[key] = fetch(API + encodeURIComponent(sym) + (ohlc ? '&ohlc=1' : ''), { credentials: 'omit' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) { return j && j.v === 1 && !j.error && j.c && j.c.length > 1 ? j : null; })
-        .catch(function () { return null; });
+      // resolves to the reply, null (quotelinks has no chart for it) or false (request failed twice: not remembered)
+      cache[key] = getJson(API + encodeURIComponent(sym) + (ohlc ? '&ohlc=1' : ''), function (j) { return j.v === 1 && !j.error && j.c && j.c.length > 1; }, 1)
+        .catch(function () { delete cache[key]; return false; });
     }
     return cache[key];
   }
+  function sig(el) { return ATTRS.map(function (a) { return el.getAttribute(a) || ''; }).join('\u0001'); }
 
   // the host's links: one to a quotelinks quote page = "more", one to the home page = "brand"
   function links(el) {
@@ -161,14 +189,21 @@
       (q && q.n ? '<div class="nm" title="' + esc(q.n) + '">' + esc(q.n) + '</div>' : '') + '</div></div>' + (rb || '') + '</div>';
   }
   function footer(st) {
-    var more = st.more ? '<slot name="more"></slot>' : '<a class="ow" href="' + esc(st.moreHref) + '">' + esc(st.moreText) + '</a>';
-    var brand = st.brand ? '<slot name="brand"></slot>' : '<a class="ow" href="' + BASE + '/"><b>Quotelinks</b></a>';
+    var more = st.more ? '<slot name="more"></slot>' : '<a class="ow" href="' + esc(st.moreHref) + '" target="_blank" rel="noopener">' + esc(st.moreText) + '</a>';
+    var brand = st.brand ? '<slot name="brand"></slot>' : '<a class="ow" href="' + BASE + '/" target="_blank" rel="noopener"><b>Quotelinks</b></a>';
     return '<div class="ft"><span class="mo">' + more + '<span aria-hidden="true">\u2192</span></span><span class="by">by ' + brand + '</span></div>';
   }
 
   function mount(el) {
-    if (!el.attachShadow || el.__qlsch) return;
-    el.__qlsch = 1;
+    if (!el.attachShadow) return;
+    var sg = sig(el);
+    if (el.__qlsch) {                                              // rendered: again only when an attribute changed
+      if (el.__qlschSig === undefined || el.__qlschSig === sg) return;
+      if (el.__qlschOff) { try { el.__qlschOff(); } catch (e) {} }
+    }
+    el.__qlsch = 1; el.__qlschSig = sg;
+    var offs = [], dead = false;
+    el.__qlschOff = function () { dead = true; offs.forEach(function (f) { try { f(); } catch (e) {} }); };
     var st = links(el);
     var sym = symbolOf(el, st);
     if (st.more) st.more.setAttribute('slot', 'more');
@@ -178,8 +213,11 @@
     var range = (el.getAttribute('data-range') || '').toLowerCase();
     if (!RANGES.some(function (r) { return r[0] === range; }) || (cmp && !CMP_RANGES[range])) range = '1y';
     var type = (el.getAttribute('data-type') || '').toLowerCase() === 'line' ? 'line' : 'candles';
-    st.moreHref = BASE + '/stocks/' + sym.toLowerCase() + '.html';
-    st.moreText = show(sym) + ' stock chart';
+    // built-in footer link (used when the host div has no quote-page link of its own): the symbol's page, or the
+    // stock lists when there is no usable symbol or quotelinks doesn't have it (was /stocks/.html, a 404)
+    var generic = function () { st.moreHref = BASE + '/stocks.html'; st.moreText = 'US stock quotes'; };
+    if (sym) { st.moreHref = BASE + '/stocks/' + sym.toLowerCase() + '.html'; st.moreText = show(sym) + ' stock chart'; }
+    else generic();
 
     var root = el.shadowRoot || el.attachShadow({ mode: 'open' });
     var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -190,13 +228,16 @@
     var box = root.querySelector('.c');
     if (mq && themeAttr === 'auto') {
       var upd = function () { box.classList.toggle('dk', dark()); };
-      mq.addEventListener ? mq.addEventListener('change', upd) : mq.addListener(upd);
+      if (mq.addEventListener) { mq.addEventListener('change', upd); offs.push(function () { mq.removeEventListener('change', upd); }); }
+      else if (mq.addListener) { mq.addListener(upd); offs.push(function () { mq.removeListener(upd); }); }
     }
     function fail() {
+      generic();
       box.innerHTML = header(sym || '?', null) + '<div class="na">Chart unavailable</div>' + footer(st);
     }
     if (!sym) { fail(); return; }
     load(sym, type === 'candles').then(function (q) {
+      if (dead) return;
       if (!q) { fail(); return; }
       if (q.u && !st.more) { st.moreHref = BASE + q.u; st.moreText = show(sym) + (q.k === 'etf' ? ' ETF chart' : ' stock chart'); }
       render(q);
@@ -435,7 +476,9 @@
         if (t === 'candles' && !O) {                                   // first switch: fetch the OHLC reply once
           b.disabled = true;
           load(sym, true).then(function (q2) {
+            if (dead) return;
             b.disabled = false;
+            if (q2 === false) return;                                  // request failed: the button stays usable
             if (q2 && q2.o) { setData(q2); }
             if (!hasOhlc) { b.disabled = true; b.title = 'No open/high/low data for this symbol'; return; }
             setType('candles');
@@ -447,12 +490,15 @@
       if (O && !hasOhlc) { var cb = tyEl.querySelector('[data-t="candles"]'); cb.disabled = true; cb.title = 'No open/high/low data for this symbol'; }
       draw();
       var lastW = W, raf = 0;
-      if (window.ResizeObserver) new ResizeObserver(function (en) {
-        var w = Math.round(en[0].contentRect.width);
-        if (Math.abs(w - lastW) < 8) return;
-        cancelAnimationFrame(raf);
-        raf = requestAnimationFrame(function () { lastW = w; draw(); });
-      }).observe(wrap);
+      if (window.ResizeObserver) {
+        var ro = new ResizeObserver(function (en) {
+          var w = Math.round(en[0].contentRect.width);
+          if (dead || Math.abs(w - lastW) < 8) return;
+          cancelAnimationFrame(raf);
+          raf = requestAnimationFrame(function () { if (dead) return; lastW = w; draw(); });
+        });
+        ro.observe(wrap); offs.push(function () { cancelAnimationFrame(raf); ro.disconnect(); });
+      }
     }
   }
 
@@ -462,6 +508,6 @@
   if (window.MutationObserver) {
     var t = 0;
     new MutationObserver(function () { clearTimeout(t); t = setTimeout(scan, 50); })
-      .observe(document.documentElement, { childList: true, subtree: true });
+      .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ATTRS });
   }
 })();

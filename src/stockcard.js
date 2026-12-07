@@ -18,6 +18,11 @@
  * 2026-11-10: delayed intraday prices during US market hours (refreshed on the server every 5 min), the latest close
  * otherwise. The line under the price reads "Delayed \u00b7 as of 11:42 AM ET" or "Close \u00b7 Nov 10, 2026".
  * Cards added later (e.g. by a page builder) are picked up automatically; window.qlStockcard.scan() also works.
+ * 2026-12-06: the API is always quotelinks.com (also for self-hosted / bundled copies of this file); a failed request
+ * is tried once more and is not remembered; with no usable symbol, or a symbol quotelinks doesn't have, the footer
+ * links to the stock lists instead of a page that doesn't exist; the built-in footer links open in a new tab (the
+ * host's own links are left as written); changing a data-* attribute re-renders the card; data-theme="auto" follows
+ * the system setting while the page is open. No attribute or markup change.
  */
 (function () {
   'use strict';
@@ -25,9 +30,18 @@
 
   var script = document.currentScript;
   var BASE = 'https://www.quotelinks.com';
-  try { if (script && script.src) BASE = new URL(script.src).origin; } catch (e) {}
+  // The API lives on quotelinks.com. The script's own origin is used only when it is a quotelinks host or a local
+  // development name: a copy that a site serves itself, or that an optimizer merged into the site's own bundle,
+  // must still call quotelinks.com (2026-12-06; before, such copies called the host site and showed "unavailable").
+  try {
+    if (script && script.src) {
+      var su = new URL(script.src);
+      if (/^https?:$/.test(su.protocol) && /(^|\.)quotelinks\.com$|^localhost$|^127\.0\.0\.1$|\.localhost$|\.test$/i.test(su.hostname)) BASE = su.origin;
+    }
+  } catch (e) {}
   var API = BASE + '/widgets/api/stockcard.php?symbol=';
   var SEL = '.ql-stockcard';
+  var ATTRS = ['data-symbol', 'data-size', 'data-theme'];
   var cache = {};       // symbol -> Promise<data|null>
 
   var CSS = [
@@ -129,8 +143,8 @@
   }
 
   function footer(st) {
-    var more = st.more ? '<slot name="more"></slot>' : '<a class="ow" href="' + esc(st.moreHref) + '">' + esc(st.moreText) + '</a>';
-    var brand = st.brand ? '<slot name="brand"></slot>' : '<a class="ow" href="' + BASE + '/"><b>Quotelinks</b></a>';
+    var more = st.more ? '<slot name="more"></slot>' : '<a class="ow" href="' + esc(st.moreHref) + '" target="_blank" rel="noopener">' + esc(st.moreText) + '</a>';
+    var brand = st.brand ? '<slot name="brand"></slot>' : '<a class="ow" href="' + BASE + '/" target="_blank" rel="noopener"><b>Quotelinks</b></a>';
     return '<div class="ft"><span class="mo">' + more + '<span aria-hidden="true">\u2192</span></span><span class="by">by ' + brand + '</span></div>';
   }
 
@@ -160,15 +174,28 @@
     return h;
   }
 
+
+  // GET JSON. null = a definite "no" (404 / 400 or a reply that fails ok()); a network error, 429 or 5xx is tried
+  // once more after 3 s and then rejects, so the caller can forget the request instead of keeping the failure.
+  function getJson(url, ok, tries) {
+    return fetch(url, { credentials: 'omit' }).then(function (r) {
+      if (r.ok) return r.json();
+      if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) return null;
+      throw new Error('http ' + r.status);
+    }).then(function (j) { return j && ok(j) ? j : null; }, function (e) {
+      if (tries > 0) return new Promise(function (res) { setTimeout(res, 3000); }).then(function () { return getJson(url, ok, tries - 1); });
+      throw e;
+    });
+  }
+
   function load(sym) {
     if (!cache[sym]) {
-      cache[sym] = fetch(API + encodeURIComponent(sym), { credentials: 'omit' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) { return j && j.v === 1 && !j.error ? j : null; })
-        .catch(function () { return null; });
+      cache[sym] = getJson(API + encodeURIComponent(sym), function (j) { return j.v === 1 && !j.error; }, 1)
+        .catch(function () { delete cache[sym]; return null; });
     }
     return cache[sym];
   }
+  function sig(el) { return ATTRS.map(function (a) { return el.getAttribute(a) || ''; }).join('\u0001'); }
 
   // the host's links: first one pointing to a quotelinks quote page = "more", one pointing to the home page = "brand"
   function links(el) {
@@ -192,30 +219,44 @@
     return /^[A-Z][A-Z0-9\-]{0,9}$/.test(s) ? s : '';
   }
 
-  function theme(el) {
-    var t = (el.getAttribute('data-theme') || 'light').toLowerCase();
-    if (t === 'auto') return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    return t === 'dark';
-  }
-
   function render(el) {
-    if (!el.attachShadow || el.__qlsc) return;
-    el.__qlsc = 1;
+    if (!el.attachShadow) return;
+    var sg = sig(el);
+    if (el.__qlsc) {                                               // rendered: again only when an attribute changed
+      if (el.__qlscSig === undefined || el.__qlscSig === sg) return;
+      if (el.__qlscOff) { try { el.__qlscOff(); } catch (e) {} }
+    }
+    el.__qlsc = 1; el.__qlscSig = sg;
+    var offs = [], dead = false;
+    el.__qlscOff = function () { dead = true; offs.forEach(function (f) { try { f(); } catch (e) {} }); };
     var st = links(el);
     var sym = symbolOf(el, st);
     if (st.more) st.more.setAttribute('slot', 'more');
     if (st.brand) st.brand.setAttribute('slot', 'brand');
     var root = el.shadowRoot || el.attachShadow({ mode: 'open' });
     var full = (el.getAttribute('data-size') || 'full').toLowerCase() !== 'compact';
-    st.moreHref = BASE + '/stocks/' + sym.toLowerCase() + '.html';
-    st.moreText = show(sym) + ' stock quote';
-    var cls = 'c' + (full ? '' : ' cmp') + (theme(el) ? ' dk' : '');
+    // built-in footer link (used when the host div has no quote-page link of its own): the symbol's page, or the
+    // stock lists when there is no usable symbol or quotelinks doesn't have it (was /stocks/.html, a 404)
+    var generic = function () { st.moreHref = BASE + '/stocks.html'; st.moreText = 'US stock quotes'; };
+    if (sym) { st.moreHref = BASE + '/stocks/' + sym.toLowerCase() + '.html'; st.moreText = show(sym) + ' stock quote'; }
+    else generic();
+    var th = (el.getAttribute('data-theme') || 'light').toLowerCase();
+    var mq = th === 'auto' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    var isDark = function () { return th === 'dark' || !!(mq && mq.matches); };
+    if (mq) {                                                      // data-theme="auto": follow the system setting live
+      var onScheme = function () { var bx = root.querySelector('.c'); if (bx) bx.classList.toggle('dk', mq.matches); };
+      if (mq.addEventListener) { mq.addEventListener('change', onScheme); offs.push(function () { mq.removeEventListener('change', onScheme); }); }
+      else if (mq.addListener) { mq.addListener(onScheme); offs.push(function () { mq.removeListener(onScheme); }); }
+    }
     var paint = function (inner, label) {
+      var cls = 'c' + (full ? '' : ' cmp') + (isDark() ? ' dk' : '');
       root.innerHTML = '<style>' + CSS + '</style><div class="' + cls + '" role="group" aria-label="' + esc(label) + '">' + inner + footer(st) + '</div>';
     };
     if (!sym) { paint(header('?', null) + '<div class="na">Quote unavailable</div>', 'Stock quote'); return; }
     paint(header(sym, null) + '<div class="ph w"></div><div class="ph"></div>', show(sym) + ' stock quote');
     load(sym).then(function (q) {
+      if (dead) return;
+      if (!q) generic();
       if (q && q.u && !st.more) { st.moreHref = BASE + q.u; st.moreText = show(sym) + (q.k === 'etf' ? ' ETF quote' : ' stock quote'); }
       paint(body(sym, q, full), show(sym) + (q && q.k === 'etf' ? ' ETF' : ' stock') + ' quote');
       var img = root.querySelector('.lg img');                     // logo missing or blocked -> monogram
@@ -234,6 +275,6 @@
   if (window.MutationObserver) {
     var t = 0;
     new MutationObserver(function () { clearTimeout(t); t = setTimeout(scan, 50); })
-      .observe(document.documentElement, { childList: true, subtree: true });
+      .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ATTRS });
   }
 })();
