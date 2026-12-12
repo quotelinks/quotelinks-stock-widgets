@@ -22,6 +22,11 @@
  * 2026-12-06: the API is always quotelinks.com (also for self-hosted / bundled copies of this file); a failed request
  * is tried once more and is not remembered; changing a data-* attribute on the div re-renders the strip;
  * data-theme="auto" follows the system setting while the page is open. No attribute or markup change.
+ * 2026-12-12: US indices, opt-in. data-symbols also takes ^GSPC (or ^SPX), ^DJI, ^IXIC, ^NDX, ^VIX; they are
+ * shown by name ("S&P 500", "Dow 30", "Nasdaq", "Nasdaq 100", "VIX"). Plain tickers, the default list
+ * and every attribute are unchanged. Other "^" codes are ignored, as invalid symbols always were.
+ * 2026-12-12: the credit at the right end shows only the Quotelinks link (no "Quotes by" label).
+ * 2026-12-12: crypto, opt-in: BTC-USD (Bitcoin) and ETH-USD (Ethereum), shown by name. Plain BTC / ETH stay the ETFs.
  */
 (function () {
   'use strict';
@@ -42,6 +47,10 @@
   var SEL = '.ql-tickertape';
   var ATTRS = ['data-symbols', 'data-size', 'data-theme', 'data-style', 'data-speed'];
   var SPEED = { slow: 30, normal: 50, fast: 80 };     // pixels per second
+  // index symbols (2026-12-12): canonical code => label; the API sends the same label as "n"
+  var IDX = { GSPC: 'S&P 500', DJI: 'Dow 30', IXIC: 'Nasdaq', NDX: 'Nasdaq 100', VIX: 'VIX' };
+  var IDX_ALIAS = { SPX: 'GSPC' };
+  var COIN = { 'BTC-USD': 'Bitcoin', 'ETH-USD': 'Ethereum' };   // label before the reply arrives
   var cache = {};
 
   var CSS = [
@@ -79,7 +88,7 @@
     '.ph{color:var(--mu)}',
     '.na{display:flex;align-items:center;padding:0 16px;color:var(--mu);height:100%}',
     '.by{flex:none;display:flex;align-items:center;gap:4px;padding:0 14px;font-size:11.5px;color:var(--mu);border-left:1px solid var(--ln);background:var(--bg);white-space:nowrap}',
-    '@container (max-width:420px){.q{display:none}.by{padding:0 10px}}',
+    '@container (max-width:420px){.by{padding:0 10px}}',
     '::slotted(a){color:var(--ac)!important;font-weight:700!important;text-decoration:none!important;font-size:inherit!important;font-family:inherit!important;background:none!important;border:0!important;padding:0!important;margin:0!important;box-shadow:none!important}',
     '::slotted(a:hover){text-decoration:underline!important}',
     '.ow{color:var(--ac);font-weight:700;text-decoration:none}.ow:hover{text-decoration:underline}'
@@ -88,17 +97,27 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
   function num(v, d) { return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
   function show(s) { return s.replace(/-/g, '.'); }
+  function label(e) {                                   // index name, else the ticker as written (BRK.B)
+    return e.n || (e.s.charAt(0) === '^' && IDX[e.s.slice(1)]) || COIN[e.s] || show(e.s);
+  }
   function norm(list) {
     var out = [];
     (list || '').split(/[\s,;]+/).forEach(function (s) {
-      s = s.toUpperCase().replace(/\./g, '-');
-      if (/^[A-Z][A-Z0-9\-]{0,9}$/.test(s) && out.indexOf(s) < 0 && out.length < 20) out.push(s);
+      s = s.toUpperCase();
+      if (s.charAt(0) === '^') {                          // index: only the known ones
+        var c = IDX_ALIAS[s.slice(1)] || s.slice(1);
+        s = IDX[c] ? '^' + c : '';
+      } else {
+        s = s.replace(/\./g, '-');
+        if (!/^[A-Z][A-Z0-9\-]{0,9}$/.test(s)) s = '';
+      }
+      if (s && out.indexOf(s) < 0 && out.length < 20) out.push(s);
     });
     return out;
   }
 
   function item(e, clone) {
-    var h = '<span class="s">' + esc(show(e.s)) + '</span>';
+    var h = '<span class="s">' + esc(label(e)) + '</span>';
     if (e.p == null) h += '<span class="p ph">\u2014</span>';
     else {
       var d = e.cp > 0 ? 'u' : e.cp < 0 ? 'd' : 'f', sg = e.cp > 0 ? '+' : '';
@@ -106,7 +125,7 @@
         (e.cp != null ? '<span class="c ' + d + '">' + sg + num(e.cp, 2) + '%</span>' : '');
     }
     if (!e.u) return '<span class="it">' + h + '</span>';
-    return '<a class="it" href="' + esc(BASE + e.u) + '" target="_blank" rel="noopener" title="' + esc(show(e.s)) + ' quote"' +
+    return '<a class="it" href="' + esc(BASE + e.u) + '" target="_blank" rel="noopener" title="' + esc(label(e)) + ' quote"' +
       (clone ? ' tabindex="-1" aria-hidden="true"' : '') + '>' + h + '</a>';
   }
 
@@ -160,7 +179,7 @@
     var syms = norm(el.getAttribute('data-symbols'));
     // nothing usable in data-symbols: the default list is shown, as it always was (kept for existing embeds)
     if (!syms.length && (el.getAttribute('data-symbols') || '').trim() && window.console && console.warn)
-      console.warn('Quotelinks ticker tape: no valid US stock / ETF symbol in data-symbols="' + el.getAttribute('data-symbols') + '"; showing the default list.');
+      console.warn('Quotelinks ticker tape: no valid US stock / ETF / index / crypto symbol in data-symbols="' + el.getAttribute('data-symbols') + '"; showing the default list.');
     var size = (el.getAttribute('data-size') || '').toLowerCase() === 'compact' ? ' cmp' : '';
     var th = (el.getAttribute('data-theme') || 'light').toLowerCase();
     var mq = th === 'auto' && window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
@@ -180,7 +199,7 @@
     var paint = function (inner) {
       root.innerHTML = '<style>' + CSS + '</style><div class="w"><div class="' + cls() + '" role="region" aria-label="Stock quotes">' +
         '<div class="vp"><div class="tr">' + inner + '</div></div>' +
-        '<div class="by"><span class="q">Quotes by</span> ' + by + '</div></div></div>';
+        '<div class="by">' + by + '</div></div></div>';
     };
     paint(syms.length ? syms.map(function (s) { return item({ s: s }); }).join('') : '<span class="na">Loading quotes\u2026</span>');
 
